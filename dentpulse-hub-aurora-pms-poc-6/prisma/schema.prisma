@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = env("DATABASE_PROVIDER")
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+
+enum Role {
+  OWNER
+  PROVIDER
+  FRONT_DESK
+  BILLER
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  CHECKED_IN
+  SEATED
+  COMPLETED
+  NO_SHOW
+  CANCELLED
+}
+
+enum NoteType {
+  GENERAL
+  CLINICAL
+  BILLING
+  ALERT
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  hashedPw  String?
+  role      Role
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  notes     Note[]
+  auditLogs AuditLog[]
+}
+
+model Patient {
+  id          String   @id @default(cuid())
+  firstName   String
+  lastName    String
+  dob         DateTime?
+  phones      String[]
+  email       String?
+  address     String?
+  alerts      String?   // plaintext alerts; no PHI in POC
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  appointments Appointment[]
+  coverages    CoveragePlan[]
+  invoices     Invoice[]
+  notes        Note[]
+  files        File[]
+}
+
+model InsurancePayer {
+  id       String  @id @default(cuid())
+  name     String
+  createdAt DateTime @default(now())
+  plans    CoveragePlan[]
+
+  @@unique([name])
+}
+
+model CoveragePlan {
+  id            String           @id @default(cuid())
+  patient       Patient          @relation(fields: [patientId], references: [id])
+  patientId     String
+  payer         InsurancePayer   @relation(fields: [payerId], references: [id])
+  payerId       String
+  memberId      String?
+  groupId       String?
+  coveragePct   Int? // 0-100
+
+  @@index([patientId])
+  @@index([payerId])
+}
+
+model Provider {
+  id        String   @id @default(cuid())
+  name      String
+  npi       String?
+  createdAt DateTime @default(now())
+
+  appointments Appointment[]
+}
+
+model Appointment {
+  id          String             @id @default(cuid())
+  patient     Patient            @relation(fields: [patientId], references: [id])
+  patientId   String
+  provider    Provider           @relation(fields: [providerId], references: [id])
+  providerId  String
+  operatory   String
+  start       DateTime
+  end         DateTime
+  status      AppointmentStatus  @default(SCHEDULED)
+  reason      String?
+
+  @@index([patientId, start])
+  @@index([providerId, start])
+}
+
+model ProcedureCode {
+  id          String  @id @default(cuid())
+  code        String  @unique
+  description String
+  defaultFee  Decimal @db.Decimal(10,2)
+}
+
+model Invoice {
+  id          String     @id @default(cuid())
+  patient     Patient    @relation(fields: [patientId], references: [id])
+  patientId   String
+  date        DateTime   @default(now())
+  items       InvoiceItem[]
+  payments    Payment[]
+  status      String     @default("OPEN") // simple OPEN/CLOSED for POC
+
+  @@index([patientId, date])
+}
+
+model InvoiceItem {
+  id            String        @id @default(cuid())
+  invoice       Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoiceId     String
+  procedure     ProcedureCode @relation(fields: [procedureId], references: [id])
+  procedureId   String
+  fee           Decimal       @db.Decimal(10,2)
+  writeOff      Decimal?      @db.Decimal(10,2)
+  patientPortion Decimal?     @db.Decimal(10,2)
+  insurancePortion Decimal?   @db.Decimal(10,2)
+}
+
+model Payment {
+  id        String   @id @default(cuid())
+  amount    Decimal  @db.Decimal(10,2)
+  method    String   // "cash", "card", "check" (POC)
+  date      DateTime @default(now())
+  invoice   Invoice? @relation(fields: [invoiceId], references: [id])
+  invoiceId String?
+}
+
+model Note {
+  id        String   @id @default(cuid())
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId String
+  author    User?    @relation(fields: [authorId], references: [id])
+  authorId  String?
+  type      NoteType @default(GENERAL)
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model File {
+  id        String   @id @default(cuid())
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId String
+  key       String   // S3 key (POC only)
+  mime      String
+  size      Int
+  createdAt DateTime @default(now())
+
+  @@index([patientId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actor     User?     @relation(fields: [actorId], references: [id])
+  action    String
+  subjectId String?
+  before    Json?
+  after     Json?
+  createdAt DateTime  @default(now())
+
+  @@index([createdAt])
+}
+
+model OrgSetting {
+  id          String   @id @default(cuid())
+  hipaaMode   Boolean  @default(false)
+  orgName     String?
+  updatedAt   DateTime @updatedAt
+}
